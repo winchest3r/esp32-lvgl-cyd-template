@@ -7,18 +7,20 @@
 #include "esp_lcd_ili9341.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
+#include "esp_lcd_touch_xpt2046.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "sdkconfig.h"
 
 #ifdef CONFIG_CYD_LCD_SPI2
 #define LCD_HOST SPI2_HOST
+#define TOUCH_HOST SPI3_HOST
 #else
 #define LCD_HOST SPI3_HOST
+#define TOUCH_HOST SPI2_HOST
 #endif
-
-#define DRAW_ROWS 30
 
 // Initialization values from DEMO's LVGL ILI9341 driver.
 #define LCD_INIT_DATA(command, ...)                                            \
@@ -58,7 +60,94 @@ static const ili9341_vendor_config_t board_panel_config = {
         sizeof(board_init_commands) / sizeof(board_init_commands[0]),
 };
 
-void lcd_board_init(void) {
+#ifndef CONFIG_XPT2046_CONVERT_ADC_TO_COORDS
+static void scale_touch_points(esp_lcd_touch_handle_t touch, uint16_t* x,
+                               uint16_t* y, uint16_t* strength,
+                               uint8_t* count, uint8_t max_count) {
+    (void)strength;
+    (void)max_count;
+    for (uint8_t i = 0; i < *count; ++i) {
+        x[i] = (uint32_t)x[i] * touch->config.x_max / 4096;
+        y[i] = (uint32_t)y[i] * touch->config.y_max / 4096;
+    }
+}
+#endif
+
+static lv_indev_t* init_touch(lv_display_t* display) {
+    const spi_bus_config_t bus = {
+        .sclk_io_num = CONFIG_CYD_TOUCH_SCLK,
+        .mosi_io_num = CONFIG_CYD_TOUCH_MOSI,
+        .miso_io_num = CONFIG_CYD_TOUCH_MISO,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+    };
+    ESP_ERROR_CHECK(spi_bus_initialize(TOUCH_HOST, &bus, SPI_DMA_DISABLED));
+
+    const esp_lcd_panel_io_spi_config_t io_config =
+        ESP_LCD_TOUCH_IO_SPI_XPT2046_CONFIG(CONFIG_CYD_TOUCH_CS);
+    esp_lcd_panel_io_handle_t io = NULL;
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(TOUCH_HOST, &io_config, &io));
+
+    // The driver mirrors before swapping. With the CYD landscape defaults,
+    // screen X follows raw Y and screen Y follows reversed raw X.
+    bool swap_xy = false;
+    bool mirror_x = false;
+    bool mirror_y = false;
+#ifdef CONFIG_CYD_TOUCH_SWAP_XY
+    swap_xy = true;
+#endif
+#ifdef CONFIG_CYD_TOUCH_MIRROR_X
+    mirror_x = true;
+#endif
+#ifdef CONFIG_CYD_TOUCH_MIRROR_Y
+    mirror_y = true;
+#endif
+    // Portrait reverses landscape X, inverted portrait reverses landscape Y.
+    // Apply the reversal to the raw axis that supplies that coordinate.
+#if defined(CONFIG_CYD_LCD_PORTRAIT) || defined(CONFIG_CYD_LCD_PORTRAIT_INVERTED)
+    bool reverse_raw_x = !swap_xy;
+#ifdef CONFIG_CYD_LCD_PORTRAIT_INVERTED
+    reverse_raw_x = !reverse_raw_x;
+#endif
+    if (reverse_raw_x) {
+        mirror_x = !mirror_x;
+    } else {
+        mirror_y = !mirror_y;
+    }
+    swap_xy = !swap_xy;
+#elif defined(CONFIG_CYD_LCD_LANDSCAPE_INVERTED)
+    mirror_x = !mirror_x;
+    mirror_y = !mirror_y;
+#endif
+    const esp_lcd_touch_config_t config = {
+        .x_max = swap_xy ? lv_display_get_vertical_resolution(display)
+                         : lv_display_get_horizontal_resolution(display),
+        .y_max = swap_xy ? lv_display_get_horizontal_resolution(display)
+                         : lv_display_get_vertical_resolution(display),
+        .rst_gpio_num = GPIO_NUM_NC,
+#ifdef CONFIG_XPT2046_INTERRUPT_MODE
+        .int_gpio_num = CONFIG_CYD_TOUCH_IRQ,
+#else
+        .int_gpio_num = GPIO_NUM_NC,
+#endif
+        .levels.interrupt = 0,
+        .flags = {.swap_xy = swap_xy, .mirror_x = mirror_x, .mirror_y = mirror_y},
+#ifndef CONFIG_XPT2046_CONVERT_ADC_TO_COORDS
+        .process_coordinates = scale_touch_points,
+#endif
+    };
+    esp_lcd_touch_handle_t touch = NULL;
+    ESP_ERROR_CHECK(esp_lcd_touch_new_spi_xpt2046(io, &config, &touch));
+    const lvgl_port_touch_cfg_t port_config = {
+        .disp = display,
+        .handle = touch,
+    };
+    lv_indev_t* input = lvgl_port_add_touch(&port_config);
+    ESP_ERROR_CHECK(input ? ESP_OK : ESP_ERR_NO_MEM);
+    return input;
+}
+
+lv_indev_t* lcd_board_init(void) {
     const gpio_config_t backlight = {
         .pin_bit_mask = 1ULL << CONFIG_CYD_LCD_BL,
         .mode = GPIO_MODE_OUTPUT,
@@ -72,7 +161,7 @@ void lcd_board_init(void) {
         .miso_io_num = CONFIG_CYD_LCD_MISO,
         .quadwp_io_num = -1,
         .quadhd_io_num = -1,
-        .max_transfer_sz = 320 * DRAW_ROWS * sizeof(uint16_t),
+        .max_transfer_sz = 320 * CONFIG_CYD_LCD_DRAW_ROWS * sizeof(uint16_t),
     };
     ESP_ERROR_CHECK(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO));
 
@@ -115,7 +204,7 @@ void lcd_board_init(void) {
     lvgl_port_display_cfg_t display_config = {
         .io_handle = io,
         .panel_handle = panel,
-        .buffer_size = 320 * DRAW_ROWS,
+        .buffer_size = 320 * CONFIG_CYD_LCD_DRAW_ROWS,
         .double_buffer = false,
 #if defined(CONFIG_CYD_LCD_PORTRAIT) ||                                        \
     defined(CONFIG_CYD_LCD_PORTRAIT_INVERTED)
@@ -158,5 +247,7 @@ void lcd_board_init(void) {
              display_config.rotation.mirror_y);
     lv_display_t* display = lvgl_port_add_disp(&display_config);
     ESP_ERROR_CHECK(display ? ESP_OK : ESP_ERR_NO_MEM);
+    lv_indev_t* input = init_touch(display);
     ESP_ERROR_CHECK(gpio_set_level(CONFIG_CYD_LCD_BL, 1));
+    return input;
 }

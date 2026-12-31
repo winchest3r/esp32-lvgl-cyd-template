@@ -1,0 +1,128 @@
+menu "CYD LCD"
+
+    choice CYD_LCD_SPI_HOST
+        prompt "SPI host"
+        default CYD_LCD_SPI2
+
+        config CYD_LCD_SPI2
+            bool "SPI2"
+
+        config CYD_LCD_SPI3
+            bool "SPI3"
+    endchoice
+
+    choice CYD_LCD_ORIENTATION
+        prompt "Display orientation"
+        default CYD_LCD_LANDSCAPE
+
+        config CYD_LCD_PORTRAIT
+            bool "Portrait"
+
+        config CYD_LCD_PORTRAIT_INVERTED
+            bool "Portrait inverted"
+
+        config CYD_LCD_LANDSCAPE
+            bool "Landscape"
+
+        config CYD_LCD_LANDSCAPE_INVERTED
+            bool "Landscape inverted"
+    endchoice
+
+    config CYD_LCD_NATIVE_LANDSCAPE
+        bool "Panel has native landscape addressing"
+        default y
+        help
+            Reverse the panel axis swap for the selected orientation.
+            LVGL keeps the logical dimensions of that orientation.
+
+    config CYD_LCD_SPI_MHZ
+        int "SPI clock (MHz)"
+        range 1 80
+        default 10
+
+    config CYD_LCD_DRAW_ROWS
+        int "Draw buffer rows"
+        range 1 240
+        default 30
+
+    config CYD_LCD_BL
+        int "Backlight GPIO"
+        range 0 33
+        default 21
+
+    config CYD_LCD_SCLK
+        int "SPI clock GPIO"
+        range 0 33
+        default 14
+
+    config CYD_LCD_MOSI
+        int "SPI MOSI GPIO"
+        range 0 33
+        default 13
+
+    config CYD_LCD_MISO
+        int "SPI MISO GPIO (-1 if unused)"
+        range -1 39
+        default -1
+
+    config CYD_LCD_CS
+        int "SPI chip select GPIO"
+        range 0 33
+        default 15
+
+    config CYD_LCD_DC
+        int "Data/command GPIO"
+        range 0 33
+        default 2
+
+    config CYD_LCD_RST
+        int "Reset GPIO (-1 for software reset)"
+        range -1 33
+        default 4
+
+endmenu
+
+menu "CYD touchscreen"
+
+    config CYD_TOUCH_SCLK
+        int "SPI clock GPIO"
+        range 0 33
+        default 25
+
+    config CYD_TOUCH_MOSI
+        int "SPI MOSI GPIO"
+        range 0 33
+        default 32
+
+    config CYD_TOUCH_MISO
+        int "SPI MISO GPIO"
+        range 0 39
+        default 39
+
+    config CYD_TOUCH_CS
+        int "SPI chip select GPIO"
+        range 0 33
+        default 33
+
+    config CYD_TOUCH_IRQ
+        int "PENIRQ GPIO (-1 for polling)"
+        depends on XPT2046_INTERRUPT_MODE
+        range -1 39
+        default 36
+
+    config CYD_TOUCH_SWAP_XY
+        bool "Swap touch axes in landscape"
+        default y
+        help
+            The ESP32-2432S028R maps the XPT2046 X channel to the
+            vertical axis in landscape. Mirroring happens before swapping.
+
+    config CYD_TOUCH_MIRROR_X
+        bool "Mirror raw touch X in landscape"
+        default y
+
+    config CYD_TOUCH_MIRROR_Y
+        bool "Mirror raw touch Y in landscape"
+        default n
+
+endmenu

@@ -125,4 +125,28 @@ menu "CYD touchscreen"
         bool "Mirror raw touch Y in landscape"
         default n
 
+    menu "Landscape calibration"
+        comment "Readings in pixels before calibration, after swapping and mirroring"
+
+        config CYD_TOUCH_X_LEFT
+            int "X reading at left edge"
+            range 0 159
+            default 20
+
+        config CYD_TOUCH_X_RIGHT
+            int "X reading at right edge"
+            range 261 319
+            default 306
+
+        config CYD_TOUCH_Y_TOP
+            int "Y reading at top edge"
+            range 0 119
+            default 20
+
+        config CYD_TOUCH_Y_BOTTOM
+            int "Y reading at bottom edge"
+            range 171 239
+            default 226
+    endmenu
+
 endmenu

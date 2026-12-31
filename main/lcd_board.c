@@ -60,18 +60,73 @@ static const ili9341_vendor_config_t board_panel_config = {
         sizeof(board_init_commands) / sizeof(board_init_commands[0]),
 };
 
-#ifndef CONFIG_XPT2046_CONVERT_ADC_TO_COORDS
-static void scale_touch_points(esp_lcd_touch_handle_t touch, uint16_t* x,
-                               uint16_t* y, uint16_t* strength,
-                               uint8_t* count, uint8_t max_count) {
+// Map the measured edges to the last valid pixels. Keep the midpoint
+// and the accurate region near [260;170] fixed between the two slopes.
+static uint16_t calibrate_axis(int value, int first, int middle, int anchor,
+                               int last, int max_pixel) {
+    if (value <= first) {
+        return 0;
+    }
+    if (value >= last) {
+        return max_pixel;
+    }
+    if (value < middle) {
+        return ((value - first) * middle + (middle - first) / 2) /
+               (middle - first);
+    }
+    if (value <= anchor) {
+        return value;
+    }
+    return anchor + ((value - anchor) * (max_pixel - anchor) +
+                     (last - anchor) / 2) / (last - anchor);
+}
+
+static void calibrate_touch(esp_lcd_touch_handle_t touch, uint16_t* x,
+                            uint16_t* y, uint16_t* strength, uint8_t* count,
+                            uint8_t max_count) {
     (void)strength;
     (void)max_count;
     for (uint8_t i = 0; i < *count; ++i) {
-        x[i] = (uint32_t)x[i] * touch->config.x_max / 4096;
-        y[i] = (uint32_t)y[i] * touch->config.y_max / 4096;
+        int raw_x = x[i];
+        int raw_y = y[i];
+#ifndef CONFIG_XPT2046_CONVERT_ADC_TO_COORDS
+        raw_x = raw_x * touch->config.x_max / 4096;
+        raw_y = raw_y * touch->config.y_max / 4096;
+#endif
+        // esp_lcd_touch invokes this callback before its own axis transforms.
+        // Apply them here so the calibration always uses landscape pixels.
+#ifdef CONFIG_CYD_TOUCH_MIRROR_X
+        raw_x = touch->config.x_max - raw_x;
+#endif
+#ifdef CONFIG_CYD_TOUCH_MIRROR_Y
+        raw_y = touch->config.y_max - raw_y;
+#endif
+#ifdef CONFIG_CYD_TOUCH_SWAP_XY
+        int landscape_x = raw_y;
+        int landscape_y = raw_x;
+#else
+        int landscape_x = raw_x;
+        int landscape_y = raw_y;
+#endif
+        int u = calibrate_axis(landscape_x, CONFIG_CYD_TOUCH_X_LEFT, 160, 260,
+                               CONFIG_CYD_TOUCH_X_RIGHT, 319);
+        int v = calibrate_axis(landscape_y, CONFIG_CYD_TOUCH_Y_TOP, 120, 170,
+                               CONFIG_CYD_TOUCH_Y_BOTTOM, 239);
+#if defined(CONFIG_CYD_LCD_PORTRAIT)
+        x[i] = v;
+        y[i] = 319 - u;
+#elif defined(CONFIG_CYD_LCD_PORTRAIT_INVERTED)
+        x[i] = 239 - v;
+        y[i] = u;
+#elif defined(CONFIG_CYD_LCD_LANDSCAPE_INVERTED)
+        x[i] = 319 - u;
+        y[i] = 239 - v;
+#else
+        x[i] = u;
+        y[i] = v;
+#endif
     }
 }
-#endif
 
 static lv_indev_t* init_touch(lv_display_t* display) {
     const spi_bus_config_t bus = {
@@ -88,42 +143,14 @@ static lv_indev_t* init_touch(lv_display_t* display) {
     esp_lcd_panel_io_handle_t io = NULL;
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi(TOUCH_HOST, &io_config, &io));
 
-    // The driver mirrors before swapping. With the CYD landscape defaults,
-    // screen X follows raw Y and screen Y follows reversed raw X.
-    bool swap_xy = false;
-    bool mirror_x = false;
-    bool mirror_y = false;
-#ifdef CONFIG_CYD_TOUCH_SWAP_XY
-    swap_xy = true;
-#endif
-#ifdef CONFIG_CYD_TOUCH_MIRROR_X
-    mirror_x = true;
-#endif
-#ifdef CONFIG_CYD_TOUCH_MIRROR_Y
-    mirror_y = true;
-#endif
-    // Portrait reverses landscape X, inverted portrait reverses landscape Y.
-    // Apply the reversal to the raw axis that supplies that coordinate.
-#if defined(CONFIG_CYD_LCD_PORTRAIT) || defined(CONFIG_CYD_LCD_PORTRAIT_INVERTED)
-    bool reverse_raw_x = !swap_xy;
-#ifdef CONFIG_CYD_LCD_PORTRAIT_INVERTED
-    reverse_raw_x = !reverse_raw_x;
-#endif
-    if (reverse_raw_x) {
-        mirror_x = !mirror_x;
-    } else {
-        mirror_y = !mirror_y;
-    }
-    swap_xy = !swap_xy;
-#elif defined(CONFIG_CYD_LCD_LANDSCAPE_INVERTED)
-    mirror_x = !mirror_x;
-    mirror_y = !mirror_y;
-#endif
     const esp_lcd_touch_config_t config = {
-        .x_max = swap_xy ? lv_display_get_vertical_resolution(display)
-                         : lv_display_get_horizontal_resolution(display),
-        .y_max = swap_xy ? lv_display_get_horizontal_resolution(display)
-                         : lv_display_get_vertical_resolution(display),
+#ifdef CONFIG_CYD_TOUCH_SWAP_XY
+        .x_max = 240,
+        .y_max = 320,
+#else
+        .x_max = 320,
+        .y_max = 240,
+#endif
         .rst_gpio_num = GPIO_NUM_NC,
 #ifdef CONFIG_XPT2046_INTERRUPT_MODE
         .int_gpio_num = CONFIG_CYD_TOUCH_IRQ,
@@ -131,10 +158,7 @@ static lv_indev_t* init_touch(lv_display_t* display) {
         .int_gpio_num = GPIO_NUM_NC,
 #endif
         .levels.interrupt = 0,
-        .flags = {.swap_xy = swap_xy, .mirror_x = mirror_x, .mirror_y = mirror_y},
-#ifndef CONFIG_XPT2046_CONVERT_ADC_TO_COORDS
-        .process_coordinates = scale_touch_points,
-#endif
+        .process_coordinates = calibrate_touch,
     };
     esp_lcd_touch_handle_t touch = NULL;
     ESP_ERROR_CHECK(esp_lcd_touch_new_spi_xpt2046(io, &config, &touch));

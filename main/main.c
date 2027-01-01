@@ -38,7 +38,8 @@ static lv_obj_t* navigation_button(lv_obj_t* parent, const char* text,
     return button;
 }
 
-static void create_test_screen(lv_obj_t* screen, lv_obj_t* menu, lv_indev_t* touch) {
+static void create_test_screen(lv_obj_t* screen, lv_obj_t* menu,
+                               lv_indev_t* touch) {
     lv_obj_set_style_bg_color(screen, lv_color_hex(0x18202B), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(screen, lv_color_hex(0xFFFFFF), 0);
@@ -49,11 +50,13 @@ static void create_test_screen(lv_obj_t* screen, lv_obj_t* menu, lv_indev_t* tou
     lv_label_set_text(coordinates, "[-;-]");
     lv_obj_set_style_text_color(coordinates, lv_color_hex(0xFFFFFF), 0);
     lv_obj_align(coordinates, LV_ALIGN_BOTTOM_RIGHT, -8, -8);
-    lv_obj_add_event_cb(screen, show_touch_point, LV_EVENT_PRESSED, coordinates);
-    lv_obj_add_event_cb(screen, show_touch_point, LV_EVENT_PRESSING, coordinates);
+    lv_obj_add_event_cb(screen, show_touch_point, LV_EVENT_PRESSED,
+                        coordinates);
+    lv_obj_add_event_cb(screen, show_touch_point, LV_EVENT_PRESSING,
+                        coordinates);
 
     lv_obj_t* title = lv_label_create(screen);
-    lv_label_set_text(title, "esp32_lvgl_cyd_template");
+    lv_label_set_text(title, "test screen");
     lv_obj_set_style_text_color(title, lv_color_hex(0xFFFFFF), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 20);
 

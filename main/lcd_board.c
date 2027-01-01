@@ -77,8 +77,9 @@ static uint16_t calibrate_axis(int value, int first, int middle, int anchor,
     if (value <= anchor) {
         return value;
     }
-    return anchor + ((value - anchor) * (max_pixel - anchor) +
-                     (last - anchor) / 2) / (last - anchor);
+    return anchor +
+           ((value - anchor) * (max_pixel - anchor) + (last - anchor) / 2) /
+               (last - anchor);
 }
 
 static void calibrate_touch(esp_lcd_touch_handle_t touch, uint16_t* x,
